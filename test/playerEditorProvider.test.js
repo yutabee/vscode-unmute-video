@@ -95,6 +95,8 @@ test('split panels have independent stream servers and CSPs', async (t) => {
     assert.notEqual(firstUrl.port, secondUrl.port);
     assert.ok(first.webview.html.includes(`media-src ${firstUrl.origin} blob:`));
     assert.ok(second.webview.html.includes(`media-src ${secondUrl.origin} blob:`));
+    assert.ok(first.webview.html.includes(`name="unmute-video-stream-port" content="${firstUrl.port}"`));
+    assert.ok(second.webview.html.includes(`name="unmute-video-stream-port" content="${secondUrl.port}"`));
 
     const expected = { status: 206, body: 'bcde' };
     assert.deepEqual(await range(firstUrl), expected);

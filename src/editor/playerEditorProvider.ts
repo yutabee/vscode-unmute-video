@@ -373,6 +373,7 @@ export class PlayerEditorProvider implements vscode.CustomReadonlyEditorProvider
 
         return template
             .replace(/{{CSP}}/g, csp)
+            .replace(/{{PORT}}/g, String(port))
             .replace(/{{NONCE}}/g, nonce)
             .replace(/{{STYLE}}/g, styleUri.toString())
             .replace(/{{SCRIPT}}/g, scriptUri.toString());

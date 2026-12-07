@@ -9,6 +9,7 @@ import {
   clearStatus, clearVideoFallbackStatus, setStatusActions, showStatus, showVideoFallbackStatus, statusActionAt,
 } from "./status";
 import type { StatusActionSpec } from "./status";
+import { validatedStreamUrl } from "./util";
 
 declare function acquireVsCodeApi(): {
   postMessage(message: WebviewToHost): void;
@@ -17,6 +18,7 @@ declare function acquireVsCodeApi(): {
 };
 
 const vscode = acquireVsCodeApi();
+const streamPort = Number(document.querySelector<HTMLMetaElement>('meta[name="unmute-video-stream-port"]')?.content);
 
 const controller = new PlayerController(function (message) {
   vscode.postMessage(message);
@@ -66,12 +68,15 @@ window.addEventListener("message", function (event: MessageEvent<HostToWebview>)
       }
       break;
 
-    case "videoSrc":
+    case "videoSrc": {
+      const url = validatedStreamUrl(msg.url, streamPort);
+      if (!url) break;
       // Assign directly so the media element streams via HTTP Range.
       clearVideoFallbackStatus();
-      controller.attachVideo(msg.url, !!msg.nativeAudio, msg.fallback, msg.autoplay);
+      controller.attachVideo(url, !!msg.nativeAudio, msg.fallback, msg.autoplay);
       if (msg.autoplay) showStatus("Extracting audio…", "loading");
       break;
+    }
 
     case "videoFallback": {
       const converting = msg.state === "converting";
@@ -96,9 +101,11 @@ window.addEventListener("message", function (event: MessageEvent<HostToWebview>)
       controller.detachAudio();
       break;
 
-    case "audioSrc":
-      controller.attachAudio(msg.url);
+    case "audioSrc": {
+      const url = validatedStreamUrl(msg.url, streamPort);
+      if (url) controller.attachAudio(url);
       break;
+    }
 
     case "audioNone":
       showStatus("No audio track", "info");

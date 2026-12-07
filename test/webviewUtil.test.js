@@ -6,7 +6,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { formatTime, clamp, ratioInRect, latestBufferedEnd } = require('../out/webview/util.js');
+const { formatTime, clamp, ratioInRect, latestBufferedEnd, validatedStreamUrl } = require('../out/webview/util.js');
 
 test('formatTime: sub-hour durations render as m:ss', () => {
     assert.equal(formatTime(0), '0:00');
@@ -66,4 +66,15 @@ test('latestBufferedEnd: ignores ranges that have not started yet', () => {
 
 test('latestBufferedEnd: empty ranges -> 0', () => {
     assert.equal(latestBufferedEnd([], 5), 0);
+});
+
+test('media URLs must use the panel port and one opaque token', () => {
+    const token = '0123456789abcdef'.repeat(2);
+    const url = 'http://127.0.0.1:1234/' + token;
+    assert.equal(validatedStreamUrl(url, 1234), url);
+    assert.equal(validatedStreamUrl(url, 4321), undefined);
+    assert.equal(validatedStreamUrl('https://example.invalid/' + token, 1234), undefined);
+    assert.equal(validatedStreamUrl(url + '?extra', 1234), undefined);
+    assert.equal(validatedStreamUrl(url.slice(0, -1) + '\n', 1234), undefined);
+    assert.equal(validatedStreamUrl({ url }, 1234), undefined);
 });

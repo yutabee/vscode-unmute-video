@@ -57,6 +57,9 @@ function createPlayer(userAgent = 'Linux') {
       }
       return elements.get(id);
     },
+    querySelector(selector) {
+      return selector === 'meta[name="unmute-video-stream-port"]' ? { content: '1234' } : null;
+    },
     createElement: () => audio,
     body: { appendChild() {} },
   });
@@ -71,7 +74,7 @@ function createPlayer(userAgent = 'Linux') {
     performance: { now: () => time },
   });
   window.dispatchEvent(new MessageEvent('message', {
-    data: { type: 'audioSrc', url: 'sample.mp3' },
+    data: { type: 'audioSrc', url: 'http://127.0.0.1:1234/' + '0'.repeat(32) },
   }));
   const togglePlayback = () => playButton.dispatchEvent(new Event('click'));
   togglePlayback();
