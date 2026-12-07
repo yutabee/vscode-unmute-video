@@ -28,13 +28,19 @@ Play MP4 / MOV / M4V / WebM videos **with sound** directly inside VS Code — au
 | `.mp4` / `.mov` / `.m4v` | ✅ extracted via ffmpeg | Yes |
 | `.webm` | ✅ native | No |
 
+Playback also depends on the video codec supported by your VS Code webview.
+For an OpenCV `mp4v` MP4, choose **Convert and play** if the player cannot
+display the video track. This uses FFmpeg with the `libx264` encoder in a
+trusted workspace. The original file is preserved, and the converted copy
+can be reused while the VS Code window stays open.
+
 Where these usually come from: screen recordings and bug reports from Loom,
 CleanShot or QuickTime (`.mp4` / `.mov`), and test videos from Playwright
 (`.webm`, so no ffmpeg) or Cypress (`.mp4`).
 
 ## Requirements
 
-Needs [`ffmpeg`](https://ffmpeg.org/) on your `PATH` for MP4/MOV/M4V audio; WebM needs nothing. Without ffmpeg the video still plays, just silently — the player says so and offers the command for your platform. Reopen the video after configuring FFmpeg. If you updated `PATH`, restart VS Code so it picks up the change.
+Needs [`ffmpeg`](https://ffmpeg.org/) on your `PATH` for MP4/MOV/M4V audio; WebM needs nothing. Without FFmpeg, video tracks supported by the webview play silently. The player offers the install command for your platform. Reopen the video after configuring FFmpeg. If you updated `PATH`, restart VS Code so it picks up the change.
 
 - VS Code `^1.90.0`
 - `ffmpeg` (for `.mp4` / `.mov` / `.m4v` audio):
@@ -99,7 +105,7 @@ but stays silent. This extension works around that:
   `ffmpeg` and the video files need to be available there.
 - Virtual and web workspaces are not supported because the player needs a real
   on-disk path.
-- Without `ffmpeg`, the video still plays, but silently.
+- Without `ffmpeg`, video tracks supported by the webview play silently.
 - `.webm` plays with native audio and does not need `ffmpeg`; `.mp4`, `.mov`,
   and `.m4v` need `ffmpeg` for sound.
 

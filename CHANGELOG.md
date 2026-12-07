@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Offer **Convert and play** when VS Code cannot display the video track of an
+  OpenCV `mp4v` MP4, including files that otherwise play audio over a blank
+  picture. Convert the video to H.264 with the local FFmpeg installation and
+  reuse the result when reopening the original file in the same VS Code window.
+
 ## [0.3.3] - 2026-11-27
 
 ### Fixed

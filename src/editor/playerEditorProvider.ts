@@ -4,6 +4,8 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { StreamServer } from '../server/streamServer';
 import { AudioExtractionController } from './audioExtractionController';
+import { VideoFallbackController } from './videoFallbackController';
+import { VideoConversionCache } from '../media/videoConversion';
 import { isNativeAudioFormat } from '../media/mediaFormat';
 import { resolveSeekStep } from '../shared/config';
 import { ffmpegInstallHint } from '../shared/ffmpegInstall';
@@ -31,6 +33,7 @@ export class PlayerEditorProvider implements vscode.CustomReadonlyEditorProvider
     public static readonly viewType = 'unmuteVideo.viewer';
 
     private readonly closeEditors = new Set<() => void>();
+    private readonly conversions = new VideoConversionCache();
     private disposed = false;
 
     constructor(private readonly context: vscode.ExtensionContext) {}
@@ -40,6 +43,7 @@ export class PlayerEditorProvider implements vscode.CustomReadonlyEditorProvider
         for (const close of this.closeEditors) {
             close();
         }
+        this.conversions.dispose();
     }
 
     public openCustomDocument(uri: vscode.Uri): vscode.CustomDocument {
@@ -112,8 +116,10 @@ export class PlayerEditorProvider implements vscode.CustomReadonlyEditorProvider
             localResourceRoots: [mediaDir],
         };
 
-        const videoUrl = server.urlFor(server.register(fsPath));
+        let videoToken = server.register(fsPath);
         let handledReady = false;
+        let closed = false;
+        let sourcePath = fsPath;
 
         // Outgoing messages are checked against the shared protocol type.
         const post = (message: HostToWebview): void => {
@@ -122,10 +128,47 @@ export class PlayerEditorProvider implements vscode.CustomReadonlyEditorProvider
 
         const currentPreferences = (): Preferences => clampPreferences(this.context.globalState.get(PREFS_KEY));
 
-        const audio = nativeAudio ? null : new AudioExtractionController(server, fsPath, post, currentPreferences, saved, seekStep);
-        if (audio !== null) {
-            subscriptions.push(audio);
-        }
+        let audio: AudioExtractionController | undefined;
+        const startAudio = (showPending: boolean): void => {
+            audio?.dispose();
+            audio = new AudioExtractionController(server, sourcePath, message => {
+                post(message.type === 'init' ? { ...message, name: path.basename(fsPath) } : message);
+            }, currentPreferences, saved, seekStep);
+            audio.start(showPending);
+        };
+
+        const setSource = (file: string): void => {
+            if (file !== sourcePath) {
+                const nextToken = server.register(file);
+                server.unregister(videoToken);
+                videoToken = nextToken;
+                sourcePath = file;
+            }
+        };
+
+        const postSource = (autoplay = false): void => {
+            post({
+                type: 'videoSrc', url: server.urlFor(videoToken), nativeAudio,
+                fallback: fallback ? (sourcePath === fsPath ? 'original' : 'converted') : undefined,
+                autoplay,
+            });
+        };
+
+        const fallback = path.extname(fsPath).toLowerCase() === '.mp4'
+            ? new VideoFallbackController(this.conversions, fsPath, post, file => {
+                setSource(file);
+                post({ type: 'audioReset' });
+                postSource(true);
+                startAudio(false);
+            })
+            : undefined;
+        subscriptions.push({
+            dispose(): void {
+                closed = true;
+                audio?.dispose();
+                fallback?.dispose();
+            },
+        });
 
         const postSidecarSubtitles = (): void => {
             const subtitles = this.readSidecarSubtitles(fsPath);
@@ -161,25 +204,38 @@ export class PlayerEditorProvider implements vscode.CustomReadonlyEditorProvider
                     handledReady = true;
                     if (nativeAudio) {
                         postInit(false, false, true);
-                        post({ type: 'videoSrc', url: videoUrl, nativeAudio: true });
+                        postSource();
                         postSidecarSubtitles();
                         return;
                     }
 
+                    const cached = fallback?.restore();
+                    if (cached) {
+                        const file = await cached;
+                        if (closed) return;
+                        setSource(file);
+                    }
                     const trusted = vscode.workspace.isTrusted;
                     postInit(trusted, false, false);
-                    post({ type: 'videoSrc', url: videoUrl, nativeAudio: false });
+                    postSource();
                     postSidecarSubtitles();
 
                     if (trusted) {
-                        audio?.start(false);
+                        startAudio(false);
                     } else {
                         post({ type: 'audioUntrusted' });
-                        // start() is a no-op after dispose, so no extra guard here.
                         subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => {
-                            audio?.start(true);
+                            if (!closed) {
+                                startAudio(true);
+                                fallback?.onWorkspaceTrusted();
+                            }
                         }));
                     }
+                    break;
+                }
+
+                case 'videoUnavailable': {
+                    if (handledReady) fallback?.offer();
                     break;
                 }
 
@@ -201,6 +257,12 @@ export class PlayerEditorProvider implements vscode.CustomReadonlyEditorProvider
                     // unknown name is logged rather than silently ignored so
                     // boundary drift (webview/host protocol mismatch) is observable.
                     switch (message.name) {
+                        case 'convertVideo':
+                            await fallback?.convert();
+                            break;
+                        case 'cancelVideoConversion':
+                            fallback?.cancel();
+                            break;
                         case 'openExternal':
                             void vscode.env.openExternal(document.uri);
                             break;
@@ -223,7 +285,7 @@ export class PlayerEditorProvider implements vscode.CustomReadonlyEditorProvider
                             // this the webview could overwrite the clipboard at
                             // any moment - before `ready`, or for a .webm that
                             // never needed ffmpeg at all.
-                            if (audio === null || !audio.isFfmpegMissing()) {
+                            if (!audio?.isFfmpegMissing()) {
                                 break;
                             }
                             // Resolved here rather than taken from the webview:
@@ -311,6 +373,7 @@ export class PlayerEditorProvider implements vscode.CustomReadonlyEditorProvider
 
         return template
             .replace(/{{CSP}}/g, csp)
+            .replace(/{{PORT}}/g, String(port))
             .replace(/{{NONCE}}/g, nonce)
             .replace(/{{STYLE}}/g, styleUri.toString())
             .replace(/{{SCRIPT}}/g, scriptUri.toString());

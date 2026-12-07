@@ -29,8 +29,15 @@ export type HostToWebview =
         preferences: Preferences;
         seekStep: number;
     }
-    | { type: 'videoSrc'; url: string; nativeAudio: boolean }
+    | { type: 'videoSrc'; url: string; nativeAudio: boolean; fallback?: 'original' | 'converted'; autoplay?: boolean }
+    | {
+        type: 'videoFallback';
+        state: 'offered' | 'converting' | 'failed';
+        message: string;
+        action?: 'convertVideo' | 'trustWorkspace' | 'openFfmpegSettings';
+    }
     | { type: 'subtitles'; vtt: string; label: string }
+    | { type: 'audioReset' }
     | { type: 'audioSrc'; url: string }
     | { type: 'audioNone' }
     | { type: 'audioError' }
@@ -42,12 +49,15 @@ export type WebviewAction =
     | 'copyPath'
     | 'trustWorkspace'
     | 'openFfmpegSettings'
-    | 'copyFfmpegCommand';
+    | 'copyFfmpegCommand'
+    | 'convertVideo'
+    | 'cancelVideoConversion';
 
 /** Messages the webview sends to the extension host. */
 export type WebviewToHost =
     | { type: 'ready' }
     | { type: 'progress'; time: number }
+    | { type: 'videoUnavailable' }
     | { type: 'error'; message: string }
     | { type: 'action'; name: WebviewAction }
     | { type: 'savePreferences'; preferences: Preferences };

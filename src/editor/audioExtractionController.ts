@@ -1,7 +1,7 @@
-import * as vscode from 'vscode';
 import * as path from 'path';
 import { StreamServer } from '../server/streamServer';
-import { findFfmpeg, extractAudio, resolveFfmpegOverride } from '../media/audio';
+import { extractAudio } from '../media/audio';
+import { findConfiguredFfmpeg } from './configuredFfmpeg';
 import { ffmpegInstallHint } from '../shared/ffmpegInstall';
 import type { Preferences } from '../shared/preferences';
 import type { HostToWebview } from '../shared/protocol';
@@ -42,10 +42,7 @@ export class AudioExtractionController {
         }
 
         void (async () => {
-            const config = vscode.workspace.getConfiguration('unmuteVideo');
-            const workspaceRoots = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
-            const ffmpegOverride = resolveFfmpegOverride(config.get<string>('ffmpegPath'), workspaceRoots);
-            const ffmpeg = await findFfmpeg(ffmpegOverride);
+            const ffmpeg = await findConfiguredFfmpeg();
             if (this.disposed) {
                 return;
             }

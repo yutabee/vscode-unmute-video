@@ -33,7 +33,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "MP4/MOV/M4V audio is extracted with ffmpeg and stays muted in untrusted workspaces until you trust them; WebM plays with native audio and needs no ffmpeg."
+      "description": "FFmpeg audio extraction and video conversion require workspace trust. Supported WebM tracks play directly in the webview."
     },
     "virtualWorkspaces": {
       "supported": false,

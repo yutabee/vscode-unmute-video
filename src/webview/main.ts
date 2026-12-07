@@ -5,7 +5,11 @@ import type { HostToWebview, WebviewToHost } from "../shared/protocol";
 import { els } from "./dom";
 import { PlayerController } from "./playerController";
 import { Seekbar } from "./seekbar";
-import { clearStatus, setStatusActions, showStatus, statusActionAt } from "./status";
+import {
+  clearStatus, clearVideoFallbackStatus, setStatusActions, showStatus, showVideoFallbackStatus, statusActionAt,
+} from "./status";
+import type { StatusActionSpec } from "./status";
+import { validatedStreamUrl } from "./util";
 
 declare function acquireVsCodeApi(): {
   postMessage(message: WebviewToHost): void;
@@ -14,6 +18,7 @@ declare function acquireVsCodeApi(): {
 };
 
 const vscode = acquireVsCodeApi();
+const streamPort = Number(document.querySelector<HTMLMetaElement>('meta[name="unmute-video-stream-port"]')?.content);
 
 const controller = new PlayerController(function (message) {
   vscode.postMessage(message);
@@ -63,18 +68,44 @@ window.addEventListener("message", function (event: MessageEvent<HostToWebview>)
       }
       break;
 
-    case "videoSrc":
+    case "videoSrc": {
+      const url = validatedStreamUrl(msg.url, streamPort);
+      if (!url) break;
       // Assign directly so the media element streams via HTTP Range.
-      controller.attachVideo(msg.url, !!msg.nativeAudio);
+      clearVideoFallbackStatus();
+      controller.attachVideo(url, !!msg.nativeAudio, msg.fallback, msg.autoplay);
+      if (msg.autoplay) showStatus("Extracting audio…", "loading");
       break;
+    }
+
+    case "videoFallback": {
+      const converting = msg.state === "converting";
+      controller.setConverting(converting);
+      const actions: StatusActionSpec[] = [];
+      switch (converting ? "cancelVideoConversion" : msg.action) {
+        case "convertVideo": actions.push({ label: "Convert and play", action: "convertVideo" }); break;
+        case "cancelVideoConversion": actions.push({ label: "Cancel", action: "cancelVideoConversion" }); break;
+        case "trustWorkspace": actions.push({ label: "Trust workspace", action: "trustWorkspace" }); break;
+        case "openFfmpegSettings": actions.push({ label: "Open settings", action: "openFfmpegSettings" }); break;
+      }
+      actions.push({ label: "Open externally", action: "openExternal" });
+      showVideoFallbackStatus(msg.message, converting ? "loading" : "warning", actions);
+      break;
+    }
 
     case "subtitles":
       controller.attachSubtitles(msg.vtt, msg.label);
       break;
 
-    case "audioSrc":
-      controller.attachAudio(msg.url);
+    case "audioReset":
+      controller.detachAudio();
       break;
+
+    case "audioSrc": {
+      const url = validatedStreamUrl(msg.url, streamPort);
+      if (url) controller.attachAudio(url);
+      break;
+    }
 
     case "audioNone":
       showStatus("No audio track", "info");
