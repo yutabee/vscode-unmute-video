@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { PlayerEditorProvider } from './editor/playerEditorProvider';
 import { pruneAudioCache } from './media/audio';
+import { pruneAbandonedVideoCaches } from './media/videoConversion';
 import { VIDEO_EXTENSIONS } from './media/mediaFormat';
 
 /**
@@ -13,6 +14,7 @@ export function activate(context: vscode.ExtensionContext): void {
         /* ignore */
     }
 
+    pruneAbandonedVideoCaches();
     const provider = new PlayerEditorProvider(context);
 
     context.subscriptions.push(

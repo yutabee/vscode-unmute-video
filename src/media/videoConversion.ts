@@ -4,7 +4,9 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createInterface } from 'node:readline';
+import { resolveFfmpegOverride } from './audio';
 
+const CACHE_PREFIX = 'unmute-video-converted-';
 const CACHE_MAX_BYTES = 512 * 1024 * 1024;
 const CACHE_MAX_AGE = 60 * 60 * 1000;
 const VIDEO_ARGS = [
@@ -13,6 +15,70 @@ const VIDEO_ARGS = [
     '-vsync', 'passthrough', '-movflags', '+faststart', '-f', 'mp4',
 ];
 const INPUT_ARGS = ['-protocol_whitelist', 'file', '-f', 'mov'];
+
+/** A previously active extension host can leave its private directory behind. */
+export function pruneAbandonedVideoCaches(tmpDir = os.tmpdir()): void {
+    let entries: fs.Dirent[];
+    try {
+        entries = fs.readdirSync(tmpDir, { withFileTypes: true });
+    } catch {
+        return;
+    }
+    const uid = process.getuid?.();
+    for (const entry of entries) {
+        if (!entry.isDirectory() || !entry.name.startsWith(CACHE_PREFIX)) continue;
+        const owner = /^([1-9][0-9]*)-[a-zA-Z0-9]{6}$/.exec(entry.name.slice(CACHE_PREFIX.length));
+        if (!owner || !hostHasExited(Number(owner[1]))) continue;
+
+        const directory = path.join(tmpDir, entry.name);
+        try {
+            const stat = fs.lstatSync(directory);
+            if (stat.isDirectory() && (uid === undefined || stat.uid === uid)) {
+                fs.rmSync(directory, { recursive: true, force: true });
+            }
+        } catch {
+            // Another host may already have removed it, or a child still has a file open.
+        }
+    }
+}
+
+function hostHasExited(pid: number): boolean {
+    try {
+        // Signal zero checks existence without signalling the process.
+        process.kill(pid, 0);
+        return false;
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'ESRCH';
+    }
+}
+
+export function resolveFfprobe(ffmpeg: string, workspaceRoots: string[]): string | undefined {
+    const name = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe';
+    let directories: string[];
+    if (path.isAbsolute(ffmpeg)) {
+        directories = [path.dirname(ffmpeg)];
+        try {
+            directories.unshift(path.dirname(fs.realpathSync.native(ffmpeg)));
+        } catch {
+            // The configured FFmpeg may have been moved since it was discovered.
+        }
+    } else {
+        directories = (process.env.PATH ?? '').split(path.delimiter).filter(directory => path.isAbsolute(directory));
+    }
+
+    for (const directory of new Set(directories)) {
+        try {
+            const candidate = fs.realpathSync.native(path.join(directory, name));
+            if (resolveFfmpegOverride(candidate, workspaceRoots) && fs.statSync(candidate).isFile()) {
+                fs.accessSync(candidate, fs.constants.X_OK);
+                return candidate;
+            }
+        } catch {
+            // FFprobe is optional. Check the next installation, if any.
+        }
+    }
+    return undefined;
+}
 
 export class VideoConversionError extends Error {
     constructor(message: string, public readonly retryable = true) {
@@ -59,7 +125,7 @@ export class VideoConversionCache {
         return undefined;
     }
 
-    public convert(ffmpeg: string, input: string, onProgress: Progress): VideoConversion {
+    public convert(ffmpeg: string, input: string, onProgress: Progress, ffprobe?: string): VideoConversion {
         if (this.disposed) {
             throw new VideoConversionError('The video editor has closed.');
         }
@@ -70,11 +136,11 @@ export class VideoConversionCache {
             return this.acquire(existing, onProgress);
         }
 
-        const directory = this.directory ??= fs.mkdtempSync(path.join(os.tmpdir(), 'unmute-video-converted-'));
+        const directory = this.directory ??= fs.mkdtempSync(path.join(os.tmpdir(), CACHE_PREFIX + process.pid + '-'));
         const output = path.join(directory, key + '.mp4');
         const abort = new AbortController();
         const users = new Set<Progress>();
-        const result = convertVideo(ffmpeg, input, key, output, abort.signal, percent => {
+        const result = convertVideo(ffmpeg, ffprobe, input, key, output, abort.signal, percent => {
             for (const user of users) user(percent);
         }).then(info => {
             job.output = info;
@@ -159,10 +225,8 @@ function fileKey(input: string): string {
         .digest('hex');
 }
 
-async function probeDuration(ffmpeg: string, input: string, signal: AbortSignal): Promise<number | undefined> {
-    // Use the matching installation when FFmpeg was resolved to an absolute path.
-    const name = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe';
-    const ffprobe = path.isAbsolute(ffmpeg) ? path.join(path.dirname(ffmpeg), name) : name;
+async function probeDuration(ffprobe: string | undefined, input: string, signal: AbortSignal): Promise<number | undefined> {
+    if (!ffprobe) return undefined;
     const stdout = await new Promise<string | undefined>((resolve, reject) => {
         execFile(ffprobe, [
             '-v', 'error', ...INPUT_ARGS, '-select_streams', 'V:0',
@@ -185,9 +249,10 @@ async function probeDuration(ffmpeg: string, input: string, signal: AbortSignal)
 }
 
 async function convertVideo(
-    ffmpeg: string, input: string, key: string, output: string, signal: AbortSignal, onProgress: Progress,
+    ffmpeg: string, ffprobe: string | undefined, input: string, key: string, output: string,
+    signal: AbortSignal, onProgress: Progress,
 ): Promise<{ file: string; bytes: number }> {
-    const duration = await probeDuration(ffmpeg, input, signal);
+    const duration = await probeDuration(ffprobe, input, signal);
     const temporary = path.join(path.dirname(output), randomUUID() + '.part.mp4');
     try {
         await encode(ffmpeg, input, temporary, duration, signal, onProgress);
@@ -211,7 +276,7 @@ function encode(
     return new Promise((resolve, reject) => {
         signal.throwIfAborted();
         const child = spawn(ffmpeg, [
-            '-nostdin', '-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1',
+            '-xerror', '-nostdin', '-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1',
             ...INPUT_ARGS, '-i', input, ...VIDEO_ARGS, output,
         ], { signal, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
         let stderr = '';

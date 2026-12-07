@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { VideoConversionCache, VideoConversionError } from '../media/videoConversion';
 import type { VideoConversion } from '../media/videoConversion';
 import type { HostToWebview } from '../shared/protocol';
-import { findConfiguredFfmpeg } from './configuredFfmpeg';
+import { findConfiguredFfmpeg, findConfiguredFfprobe } from './configuredFfmpeg';
 
 export class VideoFallbackController {
     private offered = false;
@@ -71,7 +71,7 @@ export class VideoFallbackController {
                 if (this.pending === attempt && percent !== undefined) {
                     this.post({ type: 'videoFallback', state: 'converting', message: 'Converting video to H.264… ' + percent + '%' });
                 }
-            });
+            }, findConfiguredFfprobe(ffmpeg));
             attempt.conversion = conversion;
             const file = await conversion.result;
             if (this.pending !== attempt) return;
