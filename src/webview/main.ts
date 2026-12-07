@@ -5,7 +5,10 @@ import type { HostToWebview, WebviewToHost } from "../shared/protocol";
 import { els } from "./dom";
 import { PlayerController } from "./playerController";
 import { Seekbar } from "./seekbar";
-import { clearStatus, setStatusActions, showStatus, statusActionAt } from "./status";
+import {
+  clearStatus, clearVideoFallbackStatus, setStatusActions, showStatus, showVideoFallbackStatus, statusActionAt,
+} from "./status";
+import type { StatusActionSpec } from "./status";
 
 declare function acquireVsCodeApi(): {
   postMessage(message: WebviewToHost): void;
@@ -65,11 +68,32 @@ window.addEventListener("message", function (event: MessageEvent<HostToWebview>)
 
     case "videoSrc":
       // Assign directly so the media element streams via HTTP Range.
-      controller.attachVideo(msg.url, !!msg.nativeAudio);
+      clearVideoFallbackStatus();
+      controller.attachVideo(msg.url, !!msg.nativeAudio, msg.fallback, msg.autoplay);
+      if (msg.autoplay) showStatus("Extracting audio…", "loading");
       break;
+
+    case "videoFallback": {
+      const converting = msg.state === "converting";
+      controller.setConverting(converting);
+      const actions: StatusActionSpec[] = [];
+      switch (converting ? "cancelVideoConversion" : msg.action) {
+        case "convertVideo": actions.push({ label: "Convert and play", action: "convertVideo" }); break;
+        case "cancelVideoConversion": actions.push({ label: "Cancel", action: "cancelVideoConversion" }); break;
+        case "trustWorkspace": actions.push({ label: "Trust workspace", action: "trustWorkspace" }); break;
+        case "openFfmpegSettings": actions.push({ label: "Open settings", action: "openFfmpegSettings" }); break;
+      }
+      actions.push({ label: "Open externally", action: "openExternal" });
+      showVideoFallbackStatus(msg.message, converting ? "loading" : "warning", actions);
+      break;
+    }
 
     case "subtitles":
       controller.attachSubtitles(msg.vtt, msg.label);
+      break;
+
+    case "audioReset":
+      controller.detachAudio();
       break;
 
     case "audioSrc":

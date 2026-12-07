@@ -19,6 +19,10 @@ export class PlayerController {
   private audio: HTMLAudioElement | null = null;
   private subtitlesUrl: string | null = null;
   private videoCarriesAudio = false;
+  private fallbackSource?: "original" | "converted";
+  private videoUnavailableReported = false;
+  private converting = false;
+  private playReplacement = false;
   private seekStep = 10;
   // User's intended mute state, independent of which element is currently
   // audible -- so muting before the audio track attaches is preserved.
@@ -124,13 +128,28 @@ export class PlayerController {
     this.lastSavedTime = this.resumeTime;
   }
 
-  public attachVideo(url: string, nativeAudio: boolean): void {
+  public attachVideo(
+    url: string, nativeAudio: boolean, fallback?: "original" | "converted", autoplay = false,
+  ): void {
+    if (autoplay && els.video.currentTime > 0) {
+      this.setResumeTime(els.video.currentTime);
+    }
+    this.fallbackSource = fallback;
+    this.videoUnavailableReported = false;
+    this.playReplacement = autoplay;
+    this.setConverting(false);
+    this.clearStageError();
     // Set audibility before src so a videoSrc arriving before (or without) init
     // never flashes a webm muted: the message carries its own authoritative flag.
     this.videoCarriesAudio = nativeAudio;
     els.video.src = url;
     els.video.preservesPitch = true;
     this.applyAudible();
+  }
+
+  public setConverting(converting: boolean): void {
+    if (converting && !this.converting) this.pause();
+    this.converting = converting;
   }
 
   public isPaused(): boolean {
@@ -163,6 +182,7 @@ export class PlayerController {
   }
 
   public play(): void {
+    if (this.converting) return;
     this.bufferingResume = undefined;
     this.userIntendsPlay = true;
     els.video.play().catch(function () { /* ignore autoplay rejections */ });
@@ -304,6 +324,7 @@ export class PlayerController {
   }
 
   public togglePlay(): void {
+    if (this.converting) return;
     if (!this.userIntendsPlay) {
       this.play();
       flashFeedback(true);
@@ -452,7 +473,7 @@ export class PlayerController {
     els.muteBtn.setAttribute("aria-pressed", muted ? "true" : "false");
   }
 
-  public attachAudio(url: string): void {
+  public detachAudio(): void {
     if (this.audio) {
       this.audio.pause();
       // Release the element without loading the empty string (which would fire a
@@ -460,16 +481,23 @@ export class PlayerController {
       this.audio.removeAttribute("src");
       this.audio.load();
       this.audio.remove();
+      this.audio = null;
     }
-    this.audio = document.createElement("audio");
-    this.audio.preload = "auto";
-    this.audio.hidden = true;
-    this.audio.src = url;
-    document.body.appendChild(this.audio);
+    this.lastDriftSeekAt = -Infinity;
+  }
 
-    this.audio.playbackRate = this.SPEEDS[this.speedIndex];
+  public attachAudio(url: string): void {
+    this.detachAudio();
+    const audio = document.createElement("audio");
+    this.audio = audio;
+    audio.preload = "auto";
+    audio.hidden = true;
+    audio.src = url;
+    document.body.appendChild(audio);
+
+    audio.playbackRate = this.SPEEDS[this.speedIndex];
     // Keep pitch constant at non-1x rates and match the video element.
-    this.audio.preservesPitch = true;
+    audio.preservesPitch = true;
     els.video.preservesPitch = true;
     this.applyAudible();
 
@@ -479,16 +507,20 @@ export class PlayerController {
       this.tryPlayAudio();
     }
 
-    this.audio.addEventListener("error", function () {
-      showStatus("Audio playback error", "warning");
+    audio.addEventListener("error", () => {
+      if (this.audio === audio) showStatus("Audio playback error", "warning");
     });
 
-    // Actual playback underruns hold the other track until both can resume.
-    // A fetch stall can occur while buffered media continues playing.
-    this.audio.addEventListener("waiting", () => this.holdForAudioBuffering());
-    this.audio.addEventListener("canplay", () => this.onAudioReady());
-    this.audio.addEventListener("playing", () => this.onAudioReady());
-    this.audio.addEventListener("seeked", () => this.onAudioReady());
+    // Old audio elements can still dispatch events after a source replacement.
+    audio.addEventListener("waiting", () => {
+      if (this.audio === audio) this.holdForAudioBuffering();
+    });
+    const onReady = () => {
+      if (this.audio === audio) this.onAudioReady();
+    };
+    audio.addEventListener("canplay", onReady);
+    audio.addEventListener("playing", onReady);
+    audio.addEventListener("seeked", onReady);
 
     clearStatus();
   }
@@ -632,6 +664,13 @@ export class PlayerController {
     return true;
   }
 
+  private reportUnavailableVideo(message: string): void {
+    if (this.videoUnavailableReported) return;
+    this.videoUnavailableReported = true;
+    this.showStageError(message);
+    this.postMessage({ type: "videoUnavailable" });
+  }
+
   private attachVideoListeners(): void {
     els.video.addEventListener("loadedmetadata", () => {
       els.timeDur.textContent = formatTime(els.video.duration);
@@ -641,6 +680,13 @@ export class PlayerController {
         this.seekTo(this.resumeTime);
       }
       this.hideBuffering();
+      if (this.fallbackSource && els.video.videoWidth === 0) {
+        // Chromium can load a supported audio track while dropping the video.
+        this.reportUnavailableVideo("No playable video track");
+      } else if (this.playReplacement) {
+        this.playReplacement = false;
+        this.play();
+      }
     });
 
     els.video.addEventListener("durationchange", () => {
@@ -716,13 +762,13 @@ export class PlayerController {
     els.video.addEventListener("playing", () => {
       this.resumeAudioWithVideo();
       this.hideBuffering();
-      this.clearStageError();
+      if (!this.videoUnavailableReported) this.clearStageError();
     });
     els.video.addEventListener("canplay", () => {
       if (!this.waitingForAudio && !this.bufferingResume) {
         this.hideBuffering();
       }
-      this.clearStageError();
+      if (!this.videoUnavailableReported) this.clearStageError();
     });
     els.video.addEventListener("loadstart", () => {
       this.showBuffering();
@@ -745,6 +791,10 @@ export class PlayerController {
     });
 
     els.video.addEventListener("error", () => {
+      if (this.fallbackSource && (els.video.error?.code === 4 || this.fallbackSource === "converted")) {
+        this.reportUnavailableVideo("Video format is not supported");
+        return;
+      }
       let detail = "Unknown playback error";
       if (els.video.error) {
         switch (els.video.error.code) {

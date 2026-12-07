@@ -12,6 +12,7 @@ export interface StatusActionSpec {
 // actions live beside the labels so clearing a status cannot leave a stale
 // action wired to a button the user can still see.
 const actionSlots: (StatusActionSpec | null)[] = [null, null];
+let videoFallbackVisible = false;
 
 function slotButtons(): readonly HTMLButtonElement[] {
   return [els.statusAction, els.statusActionSecondary];
@@ -26,14 +27,32 @@ function hideActions(): void {
   }
 }
 
-export function showStatus(text: string, variant: "warning" | "loading" | "info"): void {
+type StatusVariant = "warning" | "loading" | "info";
+
+export function showStatus(text: string, variant: StatusVariant): void {
+  if (videoFallbackVisible) return;
+  hideActions();
+  renderStatus(text, variant);
+}
+
+export function showVideoFallbackStatus(text: string, variant: StatusVariant, actions: readonly StatusActionSpec[]): void {
+  videoFallbackVisible = true;
+  renderStatus(text, variant);
+  renderStatusActions(actions);
+}
+
+export function clearVideoFallbackStatus(): void {
+  if (!videoFallbackVisible) return;
+  videoFallbackVisible = false;
+  clearStatus();
+}
+
+function renderStatus(text: string, variant: StatusVariant): void {
   // Expose the live region and set its urgency BEFORE writing the text, so the
   // text change lands in an already-visible status region and gets announced
   // (warnings assertively, progress/info politely).
   els.status.hidden = false;
   els.status.setAttribute("aria-live", variant === "warning" ? "assertive" : "polite");
-  // Reset any action buttons; callers re-show them via setStatusActions.
-  hideActions();
   if (variant === "warning") {
     els.status.classList.add("is-warning");
     els.statusSpinner.hidden = true;
@@ -48,6 +67,7 @@ export function showStatus(text: string, variant: "warning" | "loading" | "info"
 }
 
 export function clearStatus(): void {
+  if (videoFallbackVisible) return;
   els.status.hidden = true;
   els.statusText.textContent = "";
   els.statusSpinner.hidden = true;
@@ -61,6 +81,10 @@ export function clearStatus(): void {
  * once in main.ts, which reads the action back via statusActionAt.
  */
 export function setStatusActions(actions: readonly StatusActionSpec[]): void {
+  if (!videoFallbackVisible) renderStatusActions(actions);
+}
+
+function renderStatusActions(actions: readonly StatusActionSpec[]): void {
   const buttons = slotButtons();
   for (let i = 0; i < buttons.length; i++) {
     const spec = actions[i] ?? null;
