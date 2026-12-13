@@ -148,6 +148,8 @@ Press <kbd>F5</kbd> ("Run Extension") to launch an Extension Development Host.
 
 ## Support
 
+For private support requests, use the [contact form](https://support.yutabee.com/en/contact/vscode-unmute-video). For public bug reports and feature requests, open a [GitHub issue](https://github.com/yutabee/vscode-unmute-video/issues).
+
 This extension is maintained in my own time — if it saves you some, you can [sponsor its upkeep](https://github.com/sponsors/yutabee). It is entirely optional and does not change how issues are handled.
 
 ## License
